@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+env/
+*.egg-info/
+dist/
+build/
+
+# PyInstaller
+*.spec
+
+# Models (too large for git — downloaded at first launch)
+*.gguf
+models/
+whisper/
+
+# App data
+AriaDictation/
+*.zip
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE
+.vscode/
+.idea/

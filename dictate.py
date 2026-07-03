@@ -165,6 +165,7 @@ class Engine:
         self.dev_index, self.dev_name, self.dev_sr = self._pick_device()
         self.recording = False
         self.frames    = []
+        self._transcribe_lock = threading.Lock()
 
         self.stream = sd.InputStream(
             samplerate=self.dev_sr, channels=1, dtype="float32",
@@ -238,8 +239,17 @@ class Engine:
             audio = np.interp(xn, xo, audio).astype(np.float32)
 
         lang = None if self.cfg["language"] == "auto" else self.cfg["language"]
-        segs, info = self.model.transcribe(audio, language=lang, beam_size=1, vad_filter=False)
-        text = "".join(s.text for s in segs).strip()
+
+        with self._transcribe_lock:
+            segs_gen, info = self.model.transcribe(
+                audio, language=lang, beam_size=1, vad_filter=False
+            )
+            # Force full materialization — releases CTranslate2 internal state immediately
+            # instead of waiting for Python GC. This is the fix for the "stuck Transcribing" bug.
+            segments = list(segs_gen)
+            del segs_gen
+
+        text = "".join(s.text for s in segments).strip()
 
         if not text:
             events.put(("status", "Ready — hold Right Ctrl"))
@@ -312,20 +322,14 @@ class App:
 
         root.title("Aria Dictation")
         root.attributes("-topmost", True)
-        root.geometry("340x330")
-        root.minsize(300, 290)
+        root.geometry("340x165")
+        root.minsize(300, 150)
+        root.resizable(False, False)
 
         # Status bar
         self.status = tk.Label(root, text="Starting...", anchor="w",
                                fg="#0a7", font=("Segoe UI", 10, "bold"))
         self.status.pack(fill="x", padx=10, pady=(10, 4))
-
-        # Transcription display
-        tk.Label(root, text="Last transcription:", anchor="w",
-                 font=("Segoe UI", 8)).pack(fill="x", padx=10)
-        self.box = tk.Text(root, height=5, wrap="word", font=("Segoe UI", 10))
-        self.box.pack(fill="both", expand=True, padx=10, pady=4)
-        self.box.config(state="disabled")
 
         # Type-into-field toggle
         self.type_var = tk.BooleanVar(value=cfg["type_into_field"])
@@ -418,10 +422,6 @@ class App:
                     self.status.config(text=val)
                 elif kind == "text":
                     self.last_text = val
-                    self.box.config(state="normal")
-                    self.box.delete("1.0", "end")
-                    self.box.insert("1.0", val)
-                    self.box.config(state="disabled")
                 elif kind == "llm_ready":
                     self.status.config(text="Ready — hold Right Ctrl")
                 elif kind == "prokin":
@@ -444,9 +444,6 @@ class App:
 
     def clear(self):
         self.last_text = ""
-        self.box.config(state="normal")
-        self.box.delete("1.0", "end")
-        self.box.config(state="disabled")
         self.status.config(text="Cleared")
 
     def on_close(self):
